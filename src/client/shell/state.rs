@@ -85,6 +85,9 @@ pub(super) enum ClientMobileTarget {
 pub(super) struct ShellHitMap {
     pub(super) machines: Vec<MachineHit>,
     pub(super) workspaces: Vec<WorkspaceHit>,
+    pub(super) categories: Vec<CategoryHit>,
+    /// Whether this frame drew categories, which input follows. See `categories_visible`.
+    pub(super) categories_shown: bool,
     pub(super) workspace_body: Rect,
     pub(super) workspace_scrollbar: Rect,
     pub(super) workspace_scroll_metrics: Option<crate::pane::ScrollMetrics>,
@@ -104,6 +107,7 @@ pub(super) struct ShellHitMap {
     pub(super) sidebar_section_divider: Rect,
     pub(super) sidebar_toggle: Rect,
     pub(super) new_workspace: Rect,
+    pub(super) new_category: Rect,
     pub(super) new_tab: Rect,
     pub(super) tab_scroll_left: Rect,
     pub(super) tab_scroll_right: Rect,
@@ -186,6 +190,25 @@ pub(super) struct ClientTabPress {
     pub(super) start_row: u16,
 }
 
+/// Where a dragged space lands if released now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WorkspaceDropTarget {
+    /// Position in the server's workspace order. `None` moves the space to the end, which is also
+    /// the end of whichever section it joins.
+    pub(super) before_workspace_id: Option<String>,
+    /// The category the space joins. `None` is uncategorized.
+    pub(super) category: Option<u64>,
+    pub(super) marker: WorkspaceDropMarker,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WorkspaceDropMarker {
+    /// An insertion line drawn on this row.
+    Line(u16),
+    /// The header of `WorkspaceDropTarget::category` is highlighted.
+    CategoryHeader,
+}
+
 pub(super) enum ClientChromeDrag {
     SidebarWidth,
     SidebarSection,
@@ -214,7 +237,7 @@ pub(super) enum ClientChromeDrag {
     },
     Workspace {
         source_workspace_id: String,
-        target: Option<(Option<String>, u16)>,
+        target: Option<WorkspaceDropTarget>,
     },
     PaneSplit {
         hit: PaneSplitHit,
@@ -237,6 +260,11 @@ pub(super) struct WorkspaceHit {
     pub(super) workspace_id: String,
     pub(super) indented: bool,
     pub(super) group_toggle: Option<(Rect, String)>,
+}
+
+pub(super) struct CategoryHit {
+    pub(super) rect: Rect,
+    pub(super) category_id: u64,
 }
 
 #[derive(Debug)]
@@ -295,6 +323,10 @@ pub(super) enum ClientShellOverlayKind {
 
 #[derive(Debug)]
 pub(super) enum ClientRenameTarget {
+    NewCategory,
+    Category {
+        id: u64,
+    },
     NewWorkspace {
         source_workspace_id: Option<String>,
         cwd: Option<String>,
@@ -512,6 +544,7 @@ pub(super) struct ClientWorktreeRemoveOverlay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ClientContextMenuAction {
     Rename,
+    DeleteCategory,
     Close,
     NewWorktree,
     OpenWorktree,
@@ -530,6 +563,9 @@ pub(super) enum ClientContextMenuAction {
 
 #[derive(Debug)]
 pub(super) enum ClientContextMenuTarget {
+    Category {
+        id: u64,
+    },
     Workspace {
         workspace_id: String,
         is_git: bool,
@@ -883,6 +919,7 @@ pub(crate) struct ClientShellState {
     pub(super) tab_press: Option<ClientTabPress>,
     pub(super) collapsed_groups: HashSet<String>,
     pub(super) remote_collapsed_groups: HashMap<ClientEndpointId, HashSet<String>>,
+    pub(super) workspace_categories: WorkspaceCategories,
     pub(super) workspace_scroll: usize,
     pub(super) agent_scroll: usize,
     pub(super) pending_agent_reveal: Option<(ClientEndpointId, String)>,
@@ -996,6 +1033,8 @@ pub(super) struct WorkspaceEntry {
 impl ClientShellState {
     pub(crate) fn new(mut config: ClientShellConfig) -> Self {
         let preferences = config.preferences.clone();
+        let (workspace_categories, workspace_categories_error) =
+            categories::load_for_startup(config.preferences_path.as_deref());
         let local_config_diagnostic = config.startup_config_diagnostic.take();
         let overlay = config
             .startup_onboarding
@@ -1057,6 +1096,7 @@ impl ClientShellState {
             tab_press: None,
             collapsed_groups: preferences.collapsed_groups.into_iter().collect(),
             remote_collapsed_groups,
+            workspace_categories,
             workspace_scroll: 0,
             agent_scroll: 0,
             pending_agent_reveal: None,
@@ -1125,7 +1165,7 @@ impl ClientShellState {
             host_theme: crate::terminal_theme::TerminalTheme::default(),
             config_diagnostic: local_config_diagnostic.clone(),
             local_config_diagnostic,
-            endpoint_error: None,
+            endpoint_error: workspace_categories_error,
             endpoint_error_deadline: None,
             dismissed_product_announcement: None,
         }
@@ -1184,7 +1224,22 @@ impl ClientShellState {
         }
     }
 
+    /// Spaces in display order, skipping those hidden by a collapsed group or category.
     pub(super) fn navigation_workspace_entries(
+        &self,
+        snapshot: &ClientShellSnapshot,
+    ) -> Vec<WorkspaceEntry> {
+        self.displayed_sidebar_rows(snapshot)
+            .into_iter()
+            .filter_map(|row| match row {
+                SidebarRow::Workspace { entry, .. } => Some(entry),
+                SidebarRow::Category(_) => None,
+            })
+            .collect()
+    }
+
+    /// Spaces in server order, before categories rearrange them.
+    pub(super) fn flat_navigation_entries(
         &self,
         snapshot: &ClientShellSnapshot,
     ) -> Vec<WorkspaceEntry> {
@@ -1210,9 +1265,13 @@ impl ClientShellState {
             return;
         }
         let target = self.snapshot.as_deref().and_then(|snapshot| {
-            self.navigation_workspace_entries(snapshot)
+            // A row index, because the scroll offset counts category headers too.
+            self.displayed_sidebar_rows(snapshot)
                 .iter()
-                .position(|entry| snapshot.workspaces[entry.index].workspace_id == workspace_id)
+                .position(|row| {
+                    matches!(row, SidebarRow::Workspace { entry, .. }
+                    if snapshot.workspaces[entry.index].workspace_id == workspace_id)
+                })
         });
         if let Some(target) = target {
             self.workspace_scroll = target.min(self.hits.workspace_max_scroll);
@@ -1587,6 +1646,7 @@ impl ClientShellState {
             }
         }
         self.snapshot = Some(snapshot);
+        self.forget_closed_workspaces();
         self.reconcile_pending_workspace_highlight();
         let pending_surface = self.pending_pane_surface.take();
         if let Some(surface) = pending_surface {

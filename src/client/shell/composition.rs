@@ -61,6 +61,7 @@ impl ClientShellState {
             collapsed_endpoints: &self.collapsed_endpoints,
             collapsed_groups: &self.collapsed_groups,
             remote_collapsed_groups: &self.remote_collapsed_groups,
+            workspace_categories: &self.workspace_categories,
             workspace_scroll: &mut self.workspace_scroll,
             agent_scroll: &mut self.agent_scroll,
             tab_scroll: &mut self.tab_scroll,
@@ -77,6 +78,7 @@ impl ClientShellState {
             reveal_navigation_workspace: &mut self.reveal_navigation_workspace,
             dragged_workspace_id: None,
             workspace_drop_indicator_row: None,
+            workspace_drop_category: None,
         };
         if let Some(snapshot) = local_snapshot {
             render::render_sidebar(
@@ -194,16 +196,28 @@ impl ClientShellState {
             Some(ClientChromeDrag::Tab { insert_index, .. }) => *insert_index,
             _ => None,
         };
-        let (dragged_workspace_id, workspace_drop_indicator_row) = match &self.chrome_drag {
-            Some(ClientChromeDrag::Workspace {
-                source_workspace_id,
-                target,
-            }) => (
-                Some(source_workspace_id.as_str()),
-                target.as_ref().map(|(_, row)| *row),
-            ),
-            _ => (None, None),
-        };
+        let (dragged_workspace_id, workspace_drop_indicator_row, workspace_drop_category) =
+            match &self.chrome_drag {
+                Some(ClientChromeDrag::Workspace {
+                    source_workspace_id,
+                    target,
+                }) => {
+                    let (row, category) = match target {
+                        Some(WorkspaceDropTarget {
+                            marker: WorkspaceDropMarker::Line(row),
+                            ..
+                        }) => (Some(*row), None),
+                        Some(WorkspaceDropTarget {
+                            marker: WorkspaceDropMarker::CategoryHeader,
+                            category,
+                            ..
+                        }) => (None, *category),
+                        None => (None, None),
+                    };
+                    (Some(source_workspace_id.as_str()), row, category)
+                }
+                _ => (None, None, None),
+            };
         let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
         self.hits = render::render_shell(
             &mut buffer,
@@ -217,6 +231,7 @@ impl ClientShellState {
                 collapsed_endpoints: &self.collapsed_endpoints,
                 collapsed_groups: &self.collapsed_groups,
                 remote_collapsed_groups: &self.remote_collapsed_groups,
+                workspace_categories: &self.workspace_categories,
                 workspace_scroll: &mut self.workspace_scroll,
                 agent_scroll: &mut self.agent_scroll,
                 tab_scroll: &mut self.tab_scroll,
@@ -233,6 +248,7 @@ impl ClientShellState {
                 reveal_navigation_workspace: &mut self.reveal_navigation_workspace,
                 dragged_workspace_id,
                 workspace_drop_indicator_row,
+                workspace_drop_category,
             },
         );
         self.hits.panes = surface

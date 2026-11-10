@@ -119,6 +119,8 @@ impl ClientShellState {
                         last_child: false,
                     })
                     .collect()
+            } else if self.categories_visible() {
+                self.navigation_workspace_entries(snapshot)
             } else {
                 let collapsed_groups = if mobile && surface_available {
                     &empty_collapsed_groups

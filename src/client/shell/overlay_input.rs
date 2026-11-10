@@ -942,6 +942,19 @@ impl ClientShellState {
         };
         let trimmed = rename.input.trim();
         let method = match rename.target {
+            // Categories are client-side, so these send nothing to the server.
+            ClientRenameTarget::NewCategory => {
+                if !trimmed.is_empty() {
+                    self.create_category(trimmed.to_owned(), outcome);
+                }
+                None
+            }
+            ClientRenameTarget::Category { id } => {
+                if !trimmed.is_empty() {
+                    self.rename_category(id, trimmed.to_owned(), outcome);
+                }
+                None
+            }
             ClientRenameTarget::NewWorkspace {
                 source_workspace_id,
                 cwd,

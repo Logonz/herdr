@@ -45,6 +45,10 @@ impl ClientContextMenuOverlay {
                     Action::ToggleGroup,
                 ),
             ],
+            ClientContextMenuTarget::Category { .. } => vec![
+                item("Rename", Action::Rename),
+                item("Delete category", Action::DeleteCategory),
+            ],
             ClientContextMenuTarget::Tab { .. } => vec![
                 item("New tab", Action::NewTab),
                 item("Rename", Action::Rename),
@@ -192,6 +196,9 @@ impl ClientShellState {
             return;
         };
         match menu.target {
+            ClientContextMenuTarget::Category { id } => {
+                self.activate_category_context_action(id, action, outcome)
+            }
             ClientContextMenuTarget::Workspace {
                 workspace_id,
                 close_group,

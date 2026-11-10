@@ -226,7 +226,19 @@ pub(crate) fn render_sidebar(
             .add_modifier(Modifier::BOLD),
     );
 
-    let entries = workspace_entries(snapshot, state.collapsed_groups);
+    // Categories are only reachable by mouse, so without it a collapsed one could not be reopened.
+    let no_categories = WorkspaceCategories::default();
+    hits.categories_shown = config.mouse_capture;
+    let rows = super::categories::sidebar_rows(
+        snapshot,
+        workspace_entries(snapshot, state.collapsed_groups),
+        if config.mouse_capture {
+            state.workspace_categories
+        } else {
+            &no_categories
+        },
+        state.collapsed_groups,
+    );
     let body = Rect::new(
         workspace_area.x,
         workspace_area.y.saturating_add(WORKSPACE_HEADER_ROWS),
@@ -236,10 +248,11 @@ pub(crate) fn render_sidebar(
             .saturating_sub(WORKSPACE_HEADER_ROWS + 1),
     );
     hits.workspace_body = body;
-    let row_heights = entries
+    let row_heights = rows
         .iter()
-        .map(|entry| {
-            snapshot
+        .map(|row| match row {
+            SidebarRow::Category(_) => 1,
+            SidebarRow::Workspace { entry, .. } => snapshot
                 .workspaces
                 .get(entry.index)
                 .map(|workspace| {
@@ -253,16 +266,20 @@ pub(crate) fn render_sidebar(
                     .max(1)
                     .min(u16::MAX as usize) as u16
                 })
-                .unwrap_or(1)
+                .unwrap_or(1),
         })
         .collect::<Vec<_>>();
-    let gaps = entries
+    let gaps = rows
         .iter()
         .enumerate()
-        .map(|(index, _)| {
-            entries
-                .get(index + 1)
-                .map_or(0, |next| u16::from(!next.indented) * config.spaces.row_gap)
+        .map(|(index, row)| match (row, rows.get(index + 1)) {
+            (_, None) => 0,
+            // Always a blank row above a header. It is where a drag ends the section above.
+            (_, Some(SidebarRow::Category(_))) => config.spaces.row_gap.max(1),
+            (SidebarRow::Category(_), Some(_)) => 0,
+            (_, Some(SidebarRow::Workspace { entry, .. })) => {
+                u16::from(!entry.indented) * config.spaces.row_gap
+            }
         })
         .collect::<Vec<_>>();
     let mut metrics = super::scroll::list_scroll_metrics(
@@ -272,10 +289,10 @@ pub(crate) fn render_sidebar(
         *state.workspace_scroll,
     );
     if !body.is_empty() && std::mem::take(state.reveal_focused_workspace) {
-        if let Some(target) = entries
-            .iter()
-            .position(|entry| snapshot.workspaces[entry.index].focused)
-        {
+        if let Some(target) = rows.iter().position(|row| {
+            matches!(row, SidebarRow::Workspace { entry, .. }
+                if snapshot.workspaces[entry.index].focused)
+        }) {
             *state.workspace_scroll = super::scroll::list_scroll_start_to_reveal(
                 &row_heights,
                 &gaps,
@@ -299,13 +316,36 @@ pub(crate) fn render_sidebar(
     let show_scrollbar = metrics.max_offset_from_bottom > 0 && body.width > 1;
     let content_width = body.width.saturating_sub(u16::from(show_scrollbar));
     let mut y = body.y;
-    for (entry_position, entry) in entries.iter().enumerate().skip(*state.workspace_scroll) {
+    for (row_position, row) in rows.iter().enumerate().skip(*state.workspace_scroll) {
+        let (entry, category) = match row {
+            SidebarRow::Category(category) => {
+                if y >= body.bottom() {
+                    break;
+                }
+                let rect = Rect::new(body.x, y, content_width, 1);
+                render_category_row(
+                    buffer,
+                    rect,
+                    category,
+                    state.workspace_drop_category == Some(category.id),
+                    config.status_indicators,
+                    palette,
+                );
+                hits.categories.push(CategoryHit {
+                    rect,
+                    category_id: category.id,
+                });
+                y = y.saturating_add(1 + gaps[row_position]);
+                continue;
+            }
+            SidebarRow::Workspace { entry, category } => (entry, category),
+        };
         let Some(workspace) = snapshot.workspaces.get(entry.index) else {
             continue;
         };
         let status = displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
-        let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
-        let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
+        let token_rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
+        let row_height = (token_rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
         if y.saturating_add(row_height) > body.bottom() {
             break;
         }
@@ -321,19 +361,39 @@ pub(crate) fn render_sidebar(
         } else if workspace.focused {
             buffer.set_style(rect, Style::default().bg(palette.active_row_bg));
         }
+        // Spaces in a category sit two columns in, under its header.
+        let content = if category.is_some() {
+            Rect::new(
+                rect.x.saturating_add(2),
+                rect.y,
+                rect.width.saturating_sub(2),
+                rect.height,
+            )
+        } else {
+            rect
+        };
         render_workspace_rows(
             buffer,
-            rect,
+            content,
             status,
             config.status_indicators,
             entry,
-            rows,
+            token_rows,
             workspace.focused,
             selected,
             state.selected_workspace_id.is_some(),
             dragged,
             palette,
         );
+        // Carry the row's background across the indent, or it stops two columns short.
+        if !content.is_empty() {
+            for row_y in rect.y..rect.bottom() {
+                let background = buffer[(content.x, row_y)].bg;
+                for x in rect.x..content.x {
+                    buffer[(x, row_y)].set_bg(background);
+                }
+            }
+        }
         let group_toggle = render_parent_group_toggle(
             buffer,
             rect,
@@ -349,10 +409,7 @@ pub(crate) fn render_sidebar(
             indented: entry.indented,
             group_toggle,
         });
-        let gap = entries
-            .get(entry_position + 1)
-            .map_or(0, |next| u16::from(!next.indented) * config.spaces.row_gap);
-        y = y.saturating_add(row_height + gap);
+        y = y.saturating_add(row_height + gaps[row_position]);
     }
 
     if show_scrollbar {
@@ -399,6 +456,21 @@ pub(crate) fn render_sidebar(
             launcher_width,
             1,
         );
+        // Beside "new", only when it clears the launcher on a narrow sidebar.
+        let category_label = "category";
+        let category_x = workspace_area.x.saturating_add(hits.new_workspace.width);
+        let category_width = display_width(category_label);
+        if category_x.saturating_add(category_width) < hits.global_launcher.x {
+            hits.new_category = Rect::new(category_x, footer_y, category_width, 1);
+            put_text(
+                buffer,
+                category_x,
+                footer_y,
+                category_width,
+                category_label,
+                Style::default().fg(palette.overlay0),
+            );
+        }
         if attention {
             let start_x = workspace_area.right().saturating_sub(6);
             put_text(
@@ -452,6 +524,59 @@ pub(crate) fn render_sidebar(
         hits.sidebar_toggle.width,
         "«",
         Style::default().fg(palette.overlay0),
+    );
+}
+
+/// Draws a category header: marker and name on the left, space count on the right. A collapsed
+/// category also shows the most urgent agent status among its hidden spaces.
+fn render_category_row(
+    buffer: &mut Buffer,
+    rect: Rect,
+    category: &super::categories::CategoryRow,
+    drop_target: bool,
+    indicators: crate::config::StatusIndicatorStyle,
+    palette: &Palette,
+) {
+    if drop_target {
+        buffer.set_style(rect, Style::default().bg(palette.surface1));
+    }
+
+    let count = format!("{} ", category.space_count);
+    let count_width = display_width(&count);
+    put_right_text(
+        buffer,
+        rect,
+        rect.y,
+        &count,
+        Style::default().fg(palette.overlay0),
+    );
+    let mut right_width = count_width;
+    if let Some(status) = category.hidden_status {
+        right_width = right_width.saturating_add(2);
+        put_text(
+            buffer,
+            rect.right().saturating_sub(right_width),
+            rect.y,
+            1,
+            status_icon(status, indicators),
+            Style::default().fg(status_color(status, palette)),
+        );
+    }
+
+    let marker = if category.collapsed { "▸" } else { "▾" };
+    put_text(
+        buffer,
+        rect.x,
+        rect.y,
+        rect.width.saturating_sub(right_width.saturating_add(1)),
+        &format!(" {marker} {}", category.name),
+        Style::default()
+            .fg(if drop_target {
+                palette.text
+            } else {
+                palette.subtext0
+            })
+            .add_modifier(Modifier::BOLD),
     );
 }
 

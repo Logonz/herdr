@@ -508,7 +508,11 @@ impl ClientShellState {
         Some(last_index + 1)
     }
 
-    fn workspace_drop_target_at(&self, point: (u16, u16)) -> Option<(Option<String>, u16)> {
+    /// Finds where a dragged space would land: the slot nearest the pointer.
+    ///
+    /// Slots sit between rows, with one more on each category header. Without categories only the
+    /// between-row slots exist, so this is a plain reorder.
+    fn workspace_drop_target_at(&self, point: (u16, u16)) -> Option<WorkspaceDropTarget> {
         if self.hits.workspace_body.height == 0
             || point.1 < self.hits.workspace_body.y.saturating_sub(1)
             || point.1 >= self.hits.new_workspace.y
@@ -519,69 +523,132 @@ impl ClientShellState {
             return None;
         }
         let snapshot = self.snapshot.as_deref()?;
-        let mut slots = self
-            .hits
-            .workspaces
-            .iter()
-            .filter(|hit| hit.endpoint_id == self.active_endpoint_id && !hit.indented)
-            .filter(|hit| {
-                hit.group_toggle.as_ref().is_none_or(|(_, key)| {
-                    snapshot
-                        .workspaces
-                        .iter()
-                        .find(|workspace| {
-                            workspace.worktree.as_ref().is_some_and(|worktree| {
-                                worktree.key == *key && !worktree.is_linked_worktree
-                            })
-                        })
-                        .is_some_and(|workspace| workspace.workspace_id == hit.workspace_id)
-                })
+        let rows = self.displayed_sidebar_rows(snapshot);
+        let workspace_hit = |entry: &WorkspaceEntry| {
+            let workspace_id = &snapshot.workspaces[entry.index].workspace_id;
+            self.hits.workspaces.iter().find(|hit| {
+                hit.endpoint_id == self.active_endpoint_id && hit.workspace_id == *workspace_id
             })
-            .map(|hit| (Some(hit.workspace_id.clone()), hit.rect.y.saturating_sub(1)))
-            .collect::<Vec<_>>();
-        let empty_collapsed_groups = HashSet::new();
-        let collapsed_groups = self
-            .collapsed_groups_for_endpoint(&self.active_endpoint_id)
-            .unwrap_or(&empty_collapsed_groups);
-        let entries = render::workspace_entries(snapshot, collapsed_groups);
-        let last_hit = self
-            .hits
-            .workspaces
-            .iter()
-            .rev()
-            .find(|hit| hit.endpoint_id == self.active_endpoint_id)?;
-        let last_position = entries.iter().position(|entry| {
-            snapshot
-                .workspaces
-                .get(entry.index)
-                .is_some_and(|workspace| workspace.workspace_id == last_hit.workspace_id)
-        })?;
-        let next = entries.get(last_position + 1);
-        if !next.is_some_and(|entry| {
-            entry.indented
-                || last_hit.group_toggle.as_ref().is_some_and(|(_, key)| {
-                    snapshot.workspaces[entry.index]
-                        .worktree
-                        .as_ref()
-                        .is_some_and(|worktree| worktree.key == *key)
-                })
-        }) {
-            let before = next.and_then(|entry| {
-                snapshot
-                    .workspaces
-                    .get(entry.index)
-                    .map(|workspace| workspace.workspace_id.clone())
-            });
-            let row = last_hit.rect.bottom();
-            if row < self.hits.new_workspace.y {
-                slots.push((before, row));
+        };
+        let category_hit = |id: u64| {
+            self.hits
+                .categories
+                .iter()
+                .find(|hit| hit.category_id == id)
+        };
+        let line = |row: u16, before_workspace_id: Option<String>, category: Option<u64>| {
+            let marker = WorkspaceDropMarker::Line(row);
+            let target = WorkspaceDropTarget {
+                before_workspace_id,
+                category,
+                marker,
+            };
+            (row, target)
+        };
+
+        // Slots at or above each visible row.
+        let mut slots = Vec::new();
+        for (position, row) in rows.iter().enumerate() {
+            let previous = position.checked_sub(1).map(|index| &rows[index]);
+            match row {
+                SidebarRow::Category(category) => {
+                    let Some(hit) = category_hit(category.id) else {
+                        continue;
+                    };
+                    // The blank row above a header ends the section before it. Above the first
+                    // header that is the uncategorized section, even when it is empty.
+                    slots.push(line(
+                        hit.rect.y.saturating_sub(1),
+                        None,
+                        previous.and_then(SidebarRow::category),
+                    ));
+                    // Dropping on the header puts the space first in the category.
+                    let first_member = match rows.get(position + 1) {
+                        Some(SidebarRow::Workspace {
+                            entry,
+                            category: Some(id),
+                        }) if *id == category.id => {
+                            Some(snapshot.workspaces[entry.index].workspace_id.clone())
+                        }
+                        _ => None,
+                    };
+                    slots.push((
+                        hit.rect.y,
+                        WorkspaceDropTarget {
+                            before_workspace_id: first_member,
+                            category: Some(category.id),
+                            marker: WorkspaceDropMarker::CategoryHeader,
+                        },
+                    ));
+                }
+                SidebarRow::Workspace { entry, category } => {
+                    let Some(hit) = workspace_hit(entry) else {
+                        continue;
+                    };
+                    // A worktree block has one slot, above its first parent.
+                    let heads_its_block = !hit.indented
+                        && hit.group_toggle.as_ref().is_none_or(|(_, key)| {
+                            snapshot
+                                .workspaces
+                                .iter()
+                                .find(|workspace| {
+                                    workspace.worktree.as_ref().is_some_and(|worktree| {
+                                        worktree.key == *key && !worktree.is_linked_worktree
+                                    })
+                                })
+                                .is_some_and(|workspace| workspace.workspace_id == hit.workspace_id)
+                        });
+                    // A visible header already offers this position. A scrolled-off one does not.
+                    let below_header = matches!(previous, Some(SidebarRow::Category(category))
+                        if category_hit(category.id).is_some());
+                    if heads_its_block && !below_header {
+                        slots.push(line(
+                            hit.rect.y.saturating_sub(1),
+                            Some(hit.workspace_id.clone()),
+                            *category,
+                        ));
+                    }
+                }
             }
         }
+
+        // One more slot below the last visible row, unless that would split a worktree block.
+        let last_position = rows.iter().rposition(|row| match row {
+            SidebarRow::Category(category) => category_hit(category.id).is_some(),
+            SidebarRow::Workspace { entry, .. } => workspace_hit(entry).is_some(),
+        })?;
+        let last_row = &rows[last_position];
+        let (bottom, last_group_key) = match last_row {
+            SidebarRow::Category(category) => (category_hit(category.id)?.rect.bottom(), None),
+            SidebarRow::Workspace { entry, .. } => {
+                let hit = workspace_hit(entry)?;
+                let group_key = hit.group_toggle.as_ref().map(|(_, key)| key.as_str());
+                (hit.rect.bottom(), group_key)
+            }
+        };
+        let end_slot = match rows.get(last_position + 1) {
+            None | Some(SidebarRow::Category(_)) => Some(line(bottom, None, last_row.category())),
+            Some(SidebarRow::Workspace { entry, category }) => {
+                let next = &snapshot.workspaces[entry.index];
+                let inside_last_block = entry.indented
+                    || last_group_key.is_some_and(|key| {
+                        next.worktree
+                            .as_ref()
+                            .is_some_and(|worktree| worktree.key == key)
+                    });
+                (!inside_last_block)
+                    .then(|| line(bottom, Some(next.workspace_id.clone()), *category))
+            }
+        };
+        if let Some(slot) = end_slot.filter(|(row, _)| *row < self.hits.new_workspace.y) {
+            slots.push(slot);
+        }
+
         slots
             .into_iter()
             .enumerate()
-            .min_by_key(|(index, (_, row))| (point.1.abs_diff(*row), *index))
-            .map(|(_, target)| target)
+            .min_by_key(|(index, (row, _))| (point.1.abs_diff(*row), *index))
+            .map(|(_, (_, target))| target)
     }
 
     fn workspace_move_method(
@@ -1297,12 +1364,24 @@ impl ClientShellState {
                         source_workspace_id,
                         target,
                     } => {
-                        if let Some((before_workspace_id, _)) = target {
-                            if let Some(method) = self.workspace_move_method(
+                        if let Some(target) = target {
+                            let saved = self.assign_dropped_workspace(
                                 &source_workspace_id,
-                                before_workspace_id.as_deref(),
-                            ) {
-                                self.push_endpoint_method(method, outcome);
+                                target.category,
+                                outcome,
+                            );
+                            let in_place = target.before_workspace_id.is_none()
+                                && self.is_already_last_in_section(
+                                    &source_workspace_id,
+                                    target.category,
+                                );
+                            if saved && !in_place {
+                                if let Some(method) = self.workspace_move_method(
+                                    &source_workspace_id,
+                                    target.before_workspace_id.as_deref(),
+                                ) {
+                                    self.push_endpoint_method(method, outcome);
+                                }
                             }
                         }
                         outcome.repaint = true;
@@ -1835,6 +1914,11 @@ impl ClientShellState {
                 if !self.config.mouse_capture {
                     return;
                 }
+                if let Some(id) = self.category_at(point) {
+                    self.open_category_context_menu(id, mouse.column, mouse.row);
+                    outcome.repaint = true;
+                    return;
+                }
                 let workspace_id = (!self.sidebar_collapsed)
                     .then(|| self.active_endpoint_workspace_at(point))
                     .flatten();
@@ -2053,6 +2137,15 @@ impl ClientShellState {
                         ),
                         outcome,
                     );
+                    return;
+                }
+                if super::contains(self.hits.new_category, point) {
+                    self.open_new_category_overlay();
+                    outcome.repaint = true;
+                    return;
+                }
+                if let Some(id) = self.category_at(point) {
+                    self.toggle_category_collapsed(id, outcome);
                     return;
                 }
                 if super::contains(self.hits.new_tab, point) {

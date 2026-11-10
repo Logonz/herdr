@@ -7,6 +7,14 @@ Keep it updated whenever fork work is planned or finished.
 
 Things we want but have not done yet.
 
+- [ ] Show categories in the machines view too. Any saved SSH machine, even a
+  disabled one, switches the sidebar to that view, where categories are hidden
+  (kept on disk, but not shown).
+- [ ] Reorder categories by dragging them. They stay in creation order for now.
+- [ ] Sync categories live between clients. A second client attached to the same
+  server only picks up changes on its own next category edit, or on restart.
+- [ ] Make the agent panel's "grouped" sort follow the category order. It still
+  follows server order.
 - [ ] Replace the installed `~/.local/bin/herdr` with a fork build. **Only when
   David explicitly says so.** It is still the upstream binary, so it keeps calling
   home until then. Build it with a plain `cargo build --release`. At swap time,
@@ -49,6 +57,36 @@ rebase, can still only read local files.
 The `[update]` config keys still parse so existing configs stay valid, but they
 have no effect.
 
+### 2026-11-05: Categories in the spaces view
+
+Status: in the working tree, not committed.
+
+- A "category" button next to "new" creates a named category.
+- Drag a space onto a header to put it first in that category, between rows to
+  place it, or onto the blank row above a header to end the section above. Dropping
+  above the first header makes it uncategorized again.
+- Click a header to collapse it. It then shows the space count and the most urgent
+  agent status inside. The focused space stays visible, and keyboard navigation
+  skips the hidden ones.
+- Right-click a header to rename or delete it. Deleting keeps the spaces and closes
+  nothing.
+
+Design decisions:
+
+- **Client-side, by design.** Stored in `<state dir>/client-shell/<endpoint>.categories.json`,
+  beside the chrome preferences. There is no change to the session file, wire
+  protocol, or API. The trade-off: categories are per machine, and the API and CLI
+  cannot see them.
+- **Server order stays the master list.** A category only partitions it. A drop saves
+  the category, then uses the existing move call, skipping it if nothing would change.
+- **A drop is all or nothing.** If the category cannot be saved, nothing moves.
+- **Only drawn with mouse capture on,** because headers can only be used by mouse.
+
+The code is in `src/client/shell/categories.rs`, tests in
+`src/client/shell/tests/workspace_categories.rs`.
+
+Upstream docs under `docs/` do not mention categories.
+
 ## Left alone on purpose
 
 - `herdr plugin install` and `plugin update`: the user runs them, and they fetch
@@ -82,6 +120,9 @@ upstream checkout in this WSL environment.
 
 ## Rebasing on upstream
 
+- Check the category hooks survived: `grep -rn 'categories\|SidebarRow' src/client/shell --include='*.rs' -l`.
+  Any new code that lists spaces for navigation should go through
+  `navigation_workspace_entries`, or it will walk server order instead of display order.
 - Run `grep -rn CALL_HOME_ENABLED src` and confirm every gate survived.
 - Check new upstream network code: `grep -rnE 'curl|https?://' src`. Anything
   that spawns its own process instead of using `curl_command()` skips the backstop.
