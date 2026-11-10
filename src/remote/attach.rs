@@ -2750,6 +2750,12 @@ fn preview_assets_for_build<'a>(
 }
 
 fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
+    if !crate::update::CALL_HOME_ENABLED {
+        return Err(io::Error::other(format!(
+            "this fork does not download upstream release assets; set {REMOTE_BINARY_ENV_VAR} to a herdr build for {asset_key} (a package .zip on Windows), or install it on the remote host manually"
+        )));
+    }
+
     if crate::build_info::is_preview() {
         let build_id = crate::build_info::build_id().ok_or_else(|| {
             io::Error::other("preview client has no build id; set HERDR_REMOTE_BINARY or install Herdr on the remote manually")
@@ -6073,6 +6079,17 @@ function Get-Process {
             "--expected-protocol {CURRENT_PROTOCOL} --expected-version {}",
             current_version()
         )));
+    }
+
+    #[test]
+    fn remote_release_asset_refuses_upstream_download() {
+        let err = remote_release_asset("linux-x86_64")
+            .err()
+            .expect("upstream asset lookup must be refused");
+
+        let message = err.to_string();
+        assert!(message.contains("does not download upstream"), "{message}");
+        assert!(message.contains(REMOTE_BINARY_ENV_VAR), "{message}");
     }
 
     #[test]

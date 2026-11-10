@@ -22,6 +22,11 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::traits::Stream as _;
 use serde::{Deserialize, Deserializer};
 
+/// Fork policy: this build never contacts herdr.dev, Homebrew, or upstream release assets.
+/// A flag rather than deleted code so upstream's update paths keep compiling and rebases stay
+/// cheap. See FORK_LOG.md.
+pub(crate) const CALL_HOME_ENABLED: bool = false;
+
 const STABLE_UPDATE_MANIFEST_URL: &str = "https://herdr.dev/latest.json";
 const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://herdr.dev/preview.json";
 const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/herdr.json";
@@ -2181,6 +2186,10 @@ fn preserve_preview_channel_for_install(
 
 /// Manual self-update command (`herdr update`).
 pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
+    if !CALL_HOME_ENABLED {
+        return Err("self-update is disabled in this fork; rebuild from source to upgrade".into());
+    }
+
     let channel = UpdateChannel::configured();
 
     if is_homebrew_managed_install() {

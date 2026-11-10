@@ -121,6 +121,8 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # kitty_graphics = true
 
 [update]
+# This fork never contacts herdr.dev: background checks and `herdr update` are disabled,
+# so the settings in this section have no effect. See FORK_LOG.md.
 # Update channel used by background version checks and `herdr update`.
 # Stable builds default to "stable". Windows preview builds default to "preview"
 # so existing preview installs stay there until explicitly switched.
@@ -638,7 +640,7 @@ fn main() -> io::Result<()> {
                 "herdr status [server|client]",
                 "Show local client and running server status",
             ),
-            ("herdr update", "Download and install the latest version"),
+            ("herdr update", "Disabled in this fork; rebuild from source"),
             ("herdr completion zsh", "Generate shell completions for zsh"),
             (
                 "herdr server stop",
@@ -646,7 +648,7 @@ fn main() -> io::Result<()> {
             ),
             (
                 "herdr channel set <stable|preview>",
-                "Choose the stable or preview update channel",
+                "Disabled in this fork; rebuild from source",
             ),
             (
                 "herdr server reload-config",

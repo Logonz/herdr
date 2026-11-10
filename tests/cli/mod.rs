@@ -3,6 +3,7 @@ mod agent_transport;
 mod agent_wait;
 mod agents;
 mod contracts;
+mod fork_call_home;
 mod harness;
 mod hooks;
 mod panes;

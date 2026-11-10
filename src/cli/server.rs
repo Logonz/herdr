@@ -107,6 +107,9 @@ fn server_update_agent_manifests(args: &[String]) -> std::io::Result<i32> {
     };
 
     let response = match update_agent_manifest_status(super::send_request, || {
+        if !crate::update::CALL_HOME_ENABLED {
+            return Err("remote manifest updates are disabled in this fork".to_string());
+        }
         crate::detect::manifest_update::check_and_update().map(|_| ())
     })? {
         Ok(response) => response,
@@ -263,7 +266,7 @@ fn print_server_help() {
     eprintln!("  herdr server live-handoff   hand off live panes to a new local server");
     eprintln!("  herdr server reload-config  reload config.toml in the running server");
     eprintln!("  herdr server agent-manifests [--json]  show agent detection manifest status");
-    eprintln!("  herdr server update-agent-manifests [--json]  fetch and reload agent detection manifests");
+    eprintln!("  herdr server update-agent-manifests [--json]  disabled in this fork");
     eprintln!("  herdr server reload-agent-manifests  reload agent detection manifests in the running server");
 }
 

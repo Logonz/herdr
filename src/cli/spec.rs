@@ -115,7 +115,7 @@ fn write_requested_help(
 
 fn update_command() -> Command {
     Command::new("update")
-        .about("Download and install the latest version")
+        .about("Disabled in this fork; rebuild from source")
         .arg(flag("handoff").help("Try live handoff after installing"))
 }
 
@@ -147,12 +147,14 @@ fn channel_command() -> Command {
         .about("Manage stable and preview update channels")
         .subcommand(Command::new("show").about("Print the configured update channel"))
         .subcommand(
-            Command::new("set").about("Choose the update channel").arg(
-                Arg::new("channel")
-                    .value_name("CHANNEL")
-                    .required(true)
-                    .value_parser(["stable", "preview"]),
-            ),
+            Command::new("set")
+                .about("Disabled in this fork; rebuild from source")
+                .arg(
+                    Arg::new("channel")
+                        .value_name("CHANNEL")
+                        .required(true)
+                        .value_parser(["stable", "preview"]),
+                ),
         )
 }
 
@@ -169,7 +171,7 @@ fn server_command() -> Command {
         )
         .subcommand(
             Command::new("update-agent-manifests")
-                .about("Fetch and reload agent detection manifests")
+                .about("Disabled in this fork")
                 .arg(json_flag()),
         )
         .subcommand(

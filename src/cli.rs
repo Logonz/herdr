@@ -179,6 +179,11 @@ fn channel_set(args: &[String]) -> std::io::Result<i32> {
         return Ok(2);
     };
 
+    if !crate::update::CALL_HOME_ENABLED {
+        eprintln!("update channels are disabled in this fork; rebuild from source to upgrade.");
+        return Ok(1);
+    }
+
     if let Some(reason) = channel_set_rejection(
         channel,
         crate::update::preview_channel_rejection_for_current_install(),
@@ -281,7 +286,7 @@ fn channel_set_install_action(
 fn print_channel_help() {
     eprintln!("herdr channel commands:");
     eprintln!("  herdr channel show                  print the configured update channel");
-    eprintln!("  herdr channel set <stable|preview>  choose the update channel");
+    eprintln!("  herdr channel set <stable|preview>  disabled in this fork; rebuild from source");
 }
 
 fn run_config_command(args: &[String]) -> std::io::Result<i32> {
