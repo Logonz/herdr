@@ -15,28 +15,31 @@ Things we want but have not done yet.
   server only picks up changes on its own next category edit, or on restart.
 - [ ] Make the agent panel's "grouped" sort follow the category order. It still
   follows server order.
+- [ ] Categories after a failed session restore. Normal restarts and hard kills
+  keep everything, since restore keeps workspace ids. If the session cannot be
+  restored, the server numbers from `w1` again and new spaces inherit old
+  assignments. Real fix: keep membership in the session file (server side).
 - [ ] Replace the installed `~/.local/bin/herdr` with a fork build. **Only when
   David explicitly says so.** It is still the upstream binary, so it keeps calling
   home until then. Build it with a plain `cargo build --release`. At swap time,
-  delete `~/.config/herdr/release-notes.json` if it exists: notes the old binary
-  saved for a newer version would keep advertising an update the fork cannot install.
+  delete these if they exist:
+  - `~/.config/herdr/release-notes.json`: notes the old binary saved for a newer
+    version would keep advertising an update the fork cannot install.
+  - `~/.local/state/herdr/agent-detection/remote/` and `status.toml` beside it:
+    manifests cached from herdr.dev load if their version is at least the bundled
+    one, so they could shadow fork edits to `src/detect/manifests/`. The fork never
+    downloads new ones, so one deletion is enough.
 - [ ] Remote install still prompts "install the X asset", then fails with the
   `HERDR_REMOTE_BINARY` hint once approved. Nothing is left half done, but the
   prompt should not offer it.
-- [ ] Decide what to do with `~/.local/state/herdr/agent-detection/remote/`.
-  Manifests cached from herdr.dev still load if their version is at least the
-  bundled one, so they can shadow fork edits to `src/detect/manifests/` unless
-  the bundled version is bumped.
 - [ ] Decide whether to delete the update code outright. It is kept for now so
   rebases stay cheap, but the fork carries about 4,000 lines it never runs.
-- [ ] Decide whether to disable the inherited GitHub workflows (`preview`,
-  `release`, `distribution`, `website-deploy`, `stale-close`, and others).
 
 ## Changes made
 
 ### 2026-11-05: Disable call-home features
 
-Status: in the working tree, not committed.
+Status: committed as `41a67c4f` on `fork/call-home-and-categories`.
 
 `CALL_HOME_ENABLED = false` in `src/update.rs` is the single switch.
 
@@ -59,7 +62,7 @@ have no effect.
 
 ### 2026-11-05: Categories in the spaces view
 
-Status: in the working tree, not committed.
+Status: committed as `104b3847` on `fork/call-home-and-categories`.
 
 - A "category" button next to "new" creates a named category.
 - Drag a space onto a header to put it first in that category, between rows to
@@ -87,6 +90,19 @@ The code is in `src/client/shell/categories.rs`, tests in
 
 Upstream docs under `docs/` do not mention categories.
 
+### 2026-11-10: Workflows, local tooling, agent pointer
+
+- `website-deploy` and `label-next-release-issues` now only run on
+  `herdrdev/herdr`. They run on pushes to `master` and need upstream's secrets.
+  They use the same `if: github.repository == 'herdrdev/herdr'` guard that upstream
+  already puts on `pr-gate`, `stale-close`, `preview`, and `release`. CI workflows
+  (`ci`, `nix`, `distribution`, `windows-arm64`) still run on pushes and use
+  Actions minutes.
+- `justfile` uses `uv run --no-project python` when uv is installed, and `python3`
+  otherwise, so CI is unchanged. The system `python3` here is 3.10, and two
+  maintenance test modules import `tomllib`, which needs 3.11.
+- `AGENTS.md` points agents at this file.
+
 ## Left alone on purpose
 
 - `herdr plugin install` and `plugin update`: the user runs them, and they fetch
@@ -108,11 +124,16 @@ curl was the only HTTP path found.
 
 ## Testing
 
-Use `cargo nextest` (what `just test` runs), not plain `cargo test`. Many tests change
-process-wide environment or signal state, so in one shared process different unrelated
-tests fail at random. Neither `just` nor `cargo-nextest` is installed on this machine yet.
+Use `just ci` (format, clippy, then `cargo nextest` and the script tests), not plain
+`cargo test`. Many tests change process-wide environment or signal state, so in one
+shared process different unrelated tests fail at random.
 
-Building needs Zig 0.16.0, which is not installed here either; point `ZIG` at a copy.
+Installed on this machine: `just` and `cargo-nextest` (via `cargo install --locked`),
+and Zig 0.16.0 at `~/.local/share/zig/0.16.0`, linked from `~/.local/bin/zig`.
+
+`just ci` passes here, apart from the known failure below. `just check` also runs the
+Windows cross lint. That needs the Windows SDK, set up once
+with `just setup-windows-cross`, which asks you to accept Microsoft's SDK license.
 
 Known failure, not caused by this fork:
 `client_mode::sigwinch_refreshes_host_palette_without_resizing` also fails on a clean

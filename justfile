@@ -1,7 +1,9 @@
 # herdr task runner
 set windows-shell := ["cmd.exe", "/d", "/s", "/c"]
 
-python := if os() == "windows" { "python" } else { "python3" }
+# Prefers uv where installed: a system python3 can predate tomllib (3.11), which the
+# maintenance tests import. Fork change, see FORK_LOG.md.
+python := if os() == "windows" { "python" } else if `command -v uv >/dev/null && echo found || echo missing` == "found" { "uv run --no-project python" } else { "python3" }
 
 # Run tests
 test:

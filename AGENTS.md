@@ -2,6 +2,12 @@
 
 Terminal based agent runtime for coding agents.
 
+## Fork
+
+This checkout is Logonz's personal fork of `herdrdev/herdr`. Before working in it,
+read `FORK_LOG.md`: it records what the fork changes, what is planned, and how to
+test and rebase. Keep it updated whenever fork work is planned or finished.
+
 ## Scope and Audience
 
 These instructions are layered.
