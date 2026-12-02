@@ -3,6 +3,12 @@
 Tracks how this fork (`Logonz/herdr`) differs from upstream (`herdrdev/herdr`).
 Keep it updated whenever fork work is planned or finished.
 
+Branches: the fork's `master` is upstream `master` plus the fork commits on top, so
+`ci` runs on it and the fork release workflow can be started. The `upstream`
+remote points at `herdrdev/herdr`. Rebasing replays the fork commits onto
+`upstream/master`, which rewrites the fork's `master`, so push it with
+`--force-with-lease`.
+
 ## Wanted changes
 
 Things we want but have not done yet.
@@ -109,9 +115,11 @@ Upstream docs under `docs/` do not mention categories.
 - `website-deploy` and `label-next-release-issues` now only run on
   `herdrdev/herdr`. They run on pushes to `master` and need upstream's secrets.
   They use the same `if: github.repository == 'herdrdev/herdr'` guard that upstream
-  already puts on `pr-gate`, `stale-close`, `preview`, and `release`. CI workflows
-  (`ci`, `nix`, `distribution`, `windows-arm64`) still run on pushes and use
-  Actions minutes.
+  already puts on `pr-gate`, `stale-close`, `preview`, and `release`. The other
+  workflows still run and use Actions minutes: `ci` on pushes to `master` and on
+  pull requests, and `nix`, `distribution`, and `windows-arm64` only when a push to
+  `master` or a pull request touches their paths. Pushing another branch runs
+  nothing.
 - `justfile` uses `uv run --no-project python` when uv is installed, and `python3`
   otherwise, so CI is unchanged. The system `python3` here is 3.10, and two
   maintenance test modules import `tomllib`, which needs 3.11.
@@ -126,7 +134,10 @@ aarch64, and the Windows x86_64 zip with its ConPTY runtime. Assets keep upstrea
 names, and a `SHA256SUMS` file is attached.
 
 - It only runs when started by hand, and it only builds. Tests come from `ci`,
-  which runs on every push.
+  which runs on pushes to `master` and on pull requests.
+- GitHub offers "Run workflow" only for workflows on the default branch, so this
+  file must stay on `master`. The branch picker then runs the copy on the chosen
+  branch.
 - No custom build channel. `HERDR_BUILD_CHANNEL` stays unset, so `herdr --version`
   shows the upstream version. The channel is passed to `install.ps1` for Windows
   remotes and feeds remote version checks, so a fork-only value could break remote
