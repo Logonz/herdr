@@ -267,6 +267,17 @@ impl App {
             }
         }
 
+        // Fork: before the pane is removed, so a burst can keep the layout from before it.
+        if let AppEvent::PaneDied {
+            pane_id,
+            exit_reason,
+        } = &ev
+        {
+            if !worktree_restore_failed {
+                self.note_pane_exit_for_recovery(*pane_id, *exit_reason);
+            }
+        }
+
         let checkpointed_pane_exit = matches!(
             &ev,
             AppEvent::PaneDied {

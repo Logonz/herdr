@@ -135,6 +135,37 @@ names, and a `SHA256SUMS` file is attached.
   so rebases never conflict on it. The cost is a copy of `release.yml`'s build job
   that can drift.
 
+### 2026-12-02: Keep the layout when many panes exit at once
+
+Why: on 2026-12-02 at 03:16, something outside herdr killed all 24 pane processes
+of the Windows session within about 11 seconds, 15 of them within 60 ms. They exited
+with code -1, which herdr classes as an ordinary exit. Herdr removed every pane and
+space, and autosave replaced the 9-space layout. Only the 15-minute snapshot throttle
+happening to allow a copy saved it.
+
+- Three or more panes exiting on their own, each within 2 seconds of the one before,
+  make a burst. The layout captured just before the burst's first exit goes to
+  `session-recovery/` beside `session.json`, with a `persist.exit_burst` warning in
+  the server log that names the file. The newest 10 copies are kept, with no throttle.
+- Once a burst fires, later exits belong to it until 30 seconds pass without one, and
+  it writes only one file. Otherwise stragglers (up to 3 s apart in the incident)
+  would start a new burst, capture a layout already missing the first cluster, and
+  leave the newest file as the worst one.
+- Only exits herdr did not cause count. A pane herdr closes leaves the layout before
+  its process ends, and handoff exits are skipped. A normal server stop saves and
+  leaves the event loop before panes die, so it never counts. One known exception:
+  a worktree removal whose shell respawn then fails still reaches the hook, so a
+  failed removal of a space with three or more panes can write an extra file.
+- Exits that come more than 2 seconds before a burst are not part of it, so the
+  saved layout lacks those panes.
+- Recovery is manual, as with snapshots: stop the server, copy the file over
+  `session.json`, start herdr.
+- Cost: one in-memory layout capture on the first exit of each 2-second window,
+  including ordinary single exits. Each exit already triggers an autosave of the
+  same size.
+- Code in `src/app/exit_burst.rs`, hooked into `PaneDied` handling in
+  `src/app/api.rs`. The writer is `preserve_exit_burst` in `src/persist/writer.rs`.
+
 ## Left alone on purpose
 
 - `herdr plugin install` and `plugin update`: the user runs them, and they fetch
@@ -182,6 +213,11 @@ upstream checkout in this WSL environment.
 - Tests fail if a command gate or the curl backstop is lost:
   `tests/cli/fork_call_home.rs`, plus tests in `src/noninteractive_process.rs` and
   `src/remote/attach.rs`.
+- Check the exit burst hook still runs before a dying pane is removed:
+  `grep -n note_pane_exit_for_recovery src/app/api.rs`. It must stay after the
+  early returns for popup, worktree-removal, and respawning panes, and before
+  `self.state.handle_app_event(ev)`. Upstream changes to `PaneDied` handling can
+  move either side.
 - Compare the build job in `.github/workflows/fork-release.yml` with the one in
   `release.yml`: Rust toolchain, Zig version, build tools, libghostty-vt settings,
   and Windows packaging.

@@ -119,6 +119,44 @@ fn preserve_snapshot_history(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+const EXIT_BURST_LIMIT: usize = 10;
+
+/// Writes the layout from before a burst of pane exits to `session-recovery/` beside
+/// `session.json`, so the layout the burst leaves behind does not replace it. Unlike
+/// `session-snapshots/` this is never throttled. Keeps the newest `EXIT_BURST_LIMIT` copies.
+/// Fork addition, see FORK_LOG.md.
+pub(crate) fn preserve_exit_burst(snapshot: &SessionSnapshot) -> io::Result<PathBuf> {
+    preserve_exit_burst_in(
+        &super::io::session_path().with_file_name("session-recovery"),
+        snapshot,
+    )
+}
+
+fn preserve_exit_burst_in(directory: &Path, snapshot: &SessionSnapshot) -> io::Result<PathBuf> {
+    std::fs::create_dir_all(directory)?;
+    let older = recovery_files(directory)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    // Same naming as the other recovery copies, so `recovery_files` orders and prunes these too.
+    let timestamp = older
+        .last()
+        .map_or(now, |(previous, _)| now.max(previous.saturating_add(1)));
+    let path = directory.join(format!(
+        "session-{timestamp:039}-{}-0.json",
+        std::process::id()
+    ));
+    super::io::save_to_path(&path, snapshot)?;
+    if let Err(err) = prune_backups(&older, EXIT_BURST_LIMIT) {
+        tracing::warn!(
+            event = "persist.exit_burst", outcome = "prune_error", path = %directory.display(),
+            err = %err, "failed to prune exit burst recovery copies"
+        );
+    }
+    Ok(path)
+}
+
 fn preserve_existing(path: &Path) -> io::Result<bool> {
     preserve_existing_in(path, "session-backups", 3)
 }
@@ -672,5 +710,33 @@ mod tests {
             assert!(target.exists());
             std::fs::remove_dir_all(writer.path.parent().unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    fn exit_burst_copies_restore_the_layout_and_keep_the_newest_ten() {
+        let writer = writer(false);
+        let directory = writer.path.with_file_name("session-recovery");
+        let layout = snapshot();
+        let written = (0..11)
+            .map(|_| preserve_exit_burst_in(&directory, &layout).unwrap())
+            .collect::<Vec<_>>();
+
+        let kept = recovery_files(&directory)
+            .unwrap()
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect::<Vec<_>>();
+        assert_eq!(kept, &written[1..]);
+        // Recovery means copying the file over session.json, so it must load as the same layout.
+        let restored =
+            serde_json::from_slice::<SessionSnapshot>(&std::fs::read(&written[10]).unwrap())
+                .unwrap();
+        let fingerprint = super::super::snapshot::layout_fingerprint(&layout);
+        assert!(fingerprint.is_some());
+        assert_eq!(
+            super::super::snapshot::layout_fingerprint(&restored),
+            fingerprint
+        );
+        std::fs::remove_dir_all(writer.path.parent().unwrap()).unwrap();
     }
 }
