@@ -897,7 +897,7 @@ fn collapse_click_acts_on_what_this_client_shows() {
 }
 
 #[test]
-fn a_drop_on_a_category_another_client_deleted_leaves_no_orphan() {
+fn a_drop_on_a_category_another_client_deleted_never_lands_in_a_newer_one() {
     let preferences = TempPreferences::new();
     let mut first = shell_at(&preferences.path, spaces(2));
     create_category(&mut first, "Work");
@@ -912,15 +912,18 @@ fn a_drop_on_a_category_another_client_deleted_leaves_no_orphan() {
     first.compose(COLS, ROWS).expect("context menu");
     let delete_row = first.hits.context_menu_rows[1].0;
     click(&mut first, delete_row);
+    // A new category must not take the deleted one's id.
+    create_category(&mut first, "Other");
 
-    // The second client still shows the deleted header and drops onto it.
+    // The second client still shows "Work" and drops onto it.
     drop_on_header(&mut second, "ws_2", 0);
 
     assert!(second.workspace_categories.assignments.is_empty());
-    assert!(shell_at(&preferences.path, spaces(2))
-        .workspace_categories
-        .assignments
-        .is_empty());
+    let mut restarted = shell_at(&preferences.path, spaces(2));
+    assert_eq!(
+        sidebar_order(&mut restarted),
+        ["space-1", "space-2", "▾ Other 0"]
+    );
 }
 
 #[test]

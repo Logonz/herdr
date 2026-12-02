@@ -20,6 +20,11 @@ pub(super) struct WorkspaceCategories {
     /// Workspace id to category id. A map, so a space cannot sit in two categories.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) assignments: BTreeMap<String, u64>,
+    /// The id the next category gets. Ids are never reused, so a client still showing a deleted
+    /// category cannot drop a space into a newer one that took its id. Files written before this
+    /// field existed fall back to one past the highest id in use.
+    #[serde(default)]
+    next_id: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -32,12 +37,14 @@ pub(super) struct WorkspaceCategory {
 
 impl WorkspaceCategories {
     fn create(&mut self, name: String) {
-        let id = self
+        let after_highest = self
             .categories
             .iter()
             .map(|category| category.id)
             .max()
             .map_or(1, |max| max + 1);
+        let id = self.next_id.max(after_highest);
+        self.next_id = id + 1;
         self.categories.push(WorkspaceCategory {
             id,
             name,
@@ -71,8 +78,8 @@ impl WorkspaceCategories {
         }
     }
 
-    /// Ignores a category another client has since deleted, so that a later category reusing its
-    /// id cannot inherit the space.
+    /// Ignores a category another client has since deleted. Its id is never handed out again, so
+    /// the space cannot land in a category this client has not seen.
     fn assign(&mut self, workspace_id: String, category: Option<u64>) {
         match category {
             Some(id) if self.categories.iter().any(|category| category.id == id) => {

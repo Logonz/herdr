@@ -15,10 +15,19 @@ Things we want but have not done yet.
   server only picks up changes on its own next category edit, or on restart.
 - [ ] Make the agent panel's "grouped" sort follow the category order. It still
   follows server order.
-- [ ] Categories after a failed session restore. Normal restarts and hard kills
-  keep everything, since restore keeps workspace ids. If the session cannot be
-  restored, the server numbers from `w1` again and new spaces inherit old
-  assignments. Real fix: keep membership in the session file (server side).
+- [ ] Categories when the server reuses a workspace id. Restore keeps workspace
+  ids, but sets the id counter to one past the highest restored id
+  (`reserve_workspace_ids`), so ids above that are handed out again. The client
+  forgets assignments for spaces missing from a snapshot, which covers spaces
+  closed while it is attached. Two cases still inherit an old category:
+  - The session cannot be restored. The server numbers from `w1` again, and
+    `w1` is live in the first snapshot, so it keeps `w1`'s old category. So does
+    any space created before a client attaches.
+  - The highest-numbered space closes while no client is attached (CLI or API),
+    the server restarts, and a new space takes that id before a client attaches.
+
+  Only server-side membership in the session file would close these. Not planned:
+  categories stay client presentation, and this fork does not go upstream.
 - [ ] Replace the installed `~/.local/bin/herdr` with a fork build. **Only when
   David explicitly says so.** It is still the upstream binary, so it keeps calling
   home until then. Build it with a plain `cargo build --release`. At swap time,
@@ -83,6 +92,9 @@ Design decisions:
 - **Server order stays the master list.** A category only partitions it. A drop saves
   the category, then uses the existing move call, skipping it if nothing would change.
 - **A drop is all or nothing.** If the category cannot be saved, nothing moves.
+- **Category ids are never reused.** The file stores `next_id`. Otherwise a client
+  still showing a deleted category could drop a space into a newer category that
+  took its id. Files from before `next_id` fall back to one past the highest id.
 - **Only drawn with mouse capture on,** because headers can only be used by mouse.
 
 The code is in `src/client/shell/categories.rs`, tests in
