@@ -30,7 +30,9 @@ Things we want but have not done yet.
   categories stay client presentation, and this fork does not go upstream.
 - [ ] Replace the installed `~/.local/bin/herdr` with a fork build. **Only when
   David explicitly says so.** It is still the upstream binary, so it keeps calling
-  home until then. Build it with a plain `cargo build --release`. At swap time,
+  home until then. Get the binary from a fork release
+  (`gh release download -R Logonz/herdr -p herdr-linux-x86_64`), or build it with a
+  plain `cargo build --release`. At swap time,
   delete these if they exist:
   - `~/.config/herdr/release-notes.json`: notes the old binary saved for a newer
     version would keep advertising an update the fork cannot install.
@@ -115,6 +117,24 @@ Upstream docs under `docs/` do not mention categories.
   maintenance test modules import `tomllib`, which needs 3.11.
 - `AGENTS.md` points agents at this file.
 
+### 2026-12-02: Fork release workflow
+
+`.github/workflows/fork-release.yml` builds the branch picked under "Use workflow
+from" in the Actions tab and publishes a GitHub Release tagged
+`fork-<date>-<short sha>`. It builds Linux x86_64 (static musl), macOS x86_64 and
+aarch64, and the Windows x86_64 zip with its ConPTY runtime. Assets keep upstream's
+names, and a `SHA256SUMS` file is attached.
+
+- It only runs when started by hand, and it only builds. Tests come from `ci`,
+  which runs on every push.
+- No custom build channel. `HERDR_BUILD_CHANNEL` stays unset, so `herdr --version`
+  shows the upstream version. The channel is passed to `install.ps1` for Windows
+  remotes and feeds remote version checks, so a fork-only value could break remote
+  installs. The release tag records the commit instead.
+- A new file rather than an edit to `build-artifacts-manual.yml` or `release.yml`,
+  so rebases never conflict on it. The cost is a copy of `release.yml`'s build job
+  that can drift.
+
 ## Left alone on purpose
 
 - `herdr plugin install` and `plugin update`: the user runs them, and they fetch
@@ -162,6 +182,9 @@ upstream checkout in this WSL environment.
 - Tests fail if a command gate or the curl backstop is lost:
   `tests/cli/fork_call_home.rs`, plus tests in `src/noninteractive_process.rs` and
   `src/remote/attach.rs`.
+- Compare the build job in `.github/workflows/fork-release.yml` with the one in
+  `release.yml`: Rust toolchain, Zig version, build tools, libghostty-vt settings,
+  and Windows packaging.
 - **No test covers the background check gate** in `auto_updates_enabled`
   (`src/app/mod.rs`). Debug builds already disable that path, so tests pass with or
   without it. Check it by hand on a release-profile build: put a logging `curl` shim
