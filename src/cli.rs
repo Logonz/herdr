@@ -31,6 +31,7 @@ pub(crate) mod projection;
 mod protocol_guard;
 mod server;
 mod server_not_running;
+mod session_recover;
 mod spec;
 mod status;
 pub(crate) mod tab;
@@ -456,6 +457,7 @@ fn run_session_command(args: &[String]) -> std::io::Result<i32> {
         "attach" => session_attach_help(&args[1..]),
         "stop" => session_stop(&args[1..]),
         "delete" => session_delete(&args[1..]),
+        "recover" => session_recover::run(&args[1..]),
         "help" | "--help" | "-h" => {
             print_session_help();
             Ok(0)
@@ -1003,6 +1005,7 @@ fn print_session_help() {
     eprintln!("  herdr session attach <name>");
     eprintln!("  herdr session stop <name> [--json]");
     eprintln!("  herdr session delete <name> [--json]");
+    eprintln!("  herdr session recover [<name>] [--restore <number|path>]");
     eprintln!("  use 'default' as <name> to target the default session for stop");
 }
 

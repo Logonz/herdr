@@ -19,4 +19,10 @@ pub use self::snapshot::{
     capture, capture_history, DirectionSnapshot, LayoutSnapshot, SessionHistorySnapshot,
     SessionSnapshot, TabSnapshot, WorkspaceSnapshot,
 };
-pub(crate) use self::writer::{preserve_exit_burst, SessionWriter};
+pub(crate) use self::writer::{preserve_exit_burst, replace_session_for_recover, SessionWriter};
+
+/// Parses a session file the way the server loads `session.json`: older formats migrate, newer
+/// versions are refused. Fork addition for `herdr session recover`, see FORK_LOG.md.
+pub(crate) fn parse_session_file(content: &str) -> Result<SessionSnapshot, String> {
+    snapshot::parse_snapshot(content)
+}

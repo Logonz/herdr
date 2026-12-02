@@ -158,13 +158,44 @@ happening to allow a copy saved it.
   failed removal of a space with three or more panes can write an extra file.
 - Exits that come more than 2 seconds before a burst are not part of it, so the
   saved layout lacks those panes.
-- Recovery is manual, as with snapshots: stop the server, copy the file over
-  `session.json`, start herdr.
+- Restore it with `herdr session recover`, below. The log line says so.
 - Cost: one in-memory layout capture on the first exit of each 2-second window,
   including ordinary single exits. Each exit already triggers an autosave of the
   same size.
 - Code in `src/app/exit_burst.rs`, hooked into `PaneDied` handling in
   `src/app/api.rs`. The writer is `preserve_exit_burst` in `src/persist/writer.rs`.
+
+### 2026-12-02: `herdr session recover`
+
+- `herdr session recover [<name>]` lists the session's saved layouts, newest first:
+  `session-recovery/`, `session-snapshots/`, and `session-backups/`. Each line shows
+  the UTC time and age, the source, the space and pane counts, and the file. It
+  changes nothing. Without a name it uses the session herdr would use there:
+  `--session`, then `HERDR_SESSION`, then the default.
+- `--restore <number|path>` stops the session if it is running, copies the current
+  `session.json` into `session-recovery/` (so the swap can be undone the same way),
+  and writes the chosen file as `session.json` byte for byte. Then start herdr as
+  usual. Numbers shift whenever a layout is saved, so the list prints paths too.
+- Files are checked with the server's own parser (`persist::parse_session_file`):
+  older formats are accepted, newer ones refused. A layout that lists as
+  restorable also loads.
+- Refusals, all before anything changes:
+  - stopping a running session from inside herdr (`HERDR_ENV=1`), which would kill
+    the command after the stop and before the swap;
+  - a session whose socket gives a connection error other than "not running", since
+    a live server would overwrite the restored file on exit;
+  - a session directory that does not exist, so a typo cannot create a session.
+- The kept copy is not pruned by `--restore`. The next burst prunes the directory
+  back to 10.
+- **No live restore, by decision.** It never adds a layout to a running server. If
+  you need an old layout back, restarting the server is fine. Doing it live would
+  mean renumbering clashing ids, repeating startup-only setup, and a new API method.
+- Help: `herdr session recover --help`. The text lives in `HELP` in
+  `src/cli/session_recover.rs` and feeds the clap spec too.
+- Code in `src/cli/session_recover.rs`, plus `replace_session_for_recover` in
+  `src/persist/writer.rs`, `save_bytes_to_path` (split out of `save_json_to_path`)
+  in `src/persist/io.rs`, and `parse_session_file` in `src/persist.rs`. Test:
+  `tests/cli/fork_session_recover.rs`.
 
 ## Left alone on purpose
 

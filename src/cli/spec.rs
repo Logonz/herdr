@@ -274,6 +274,19 @@ fn session_command() -> Command {
                 .arg(required("name", "NAME"))
                 .arg(json_flag()),
         )
+        .subcommand(
+            Command::new("recover")
+                .about("List saved layouts, or restore one after a session was lost")
+                .arg(
+                    Arg::new("name")
+                        .value_name("NAME")
+                        .help("Session to recover; omit for the current one (--session, HERDR_SESSION, or default)"),
+                )
+                .arg(option("restore", "NUMBER|PATH").help(
+                    "Stop the session and restore this layout: a number from the list, or a file",
+                ))
+                .after_long_help(super::session_recover::HELP),
+        )
 }
 
 fn integration_command() -> Command {

@@ -3,8 +3,8 @@
 //! Something outside herdr can kill every pane's process together: a system update, a crashed
 //! console host. Herdr sees ordinary exits, removes each pane and then each empty space, and the
 //! next autosave replaces the layout. This spots such a burst and writes the layout from just
-//! before its first exit to `session-recovery/` beside `session.json`. Recovery is manual: stop
-//! the server and copy that file over `session.json`.
+//! before its first exit to `session-recovery/` beside `session.json`. `herdr session recover`
+//! lists it and puts it back.
 //!
 //! Only exits herdr did not cause count. Closing a pane through herdr removes it from the layout
 //! before its process ends, so its exit never reaches `note_pane_exit_for_recovery` with the pane
@@ -112,7 +112,7 @@ impl App {
             Ok(path) => tracing::warn!(
                 event = "persist.exit_burst", subsystem = "persist", outcome = "ok",
                 path = %path.display(), workspaces = before.workspaces.len(),
-                "several panes exited at once; preserved the layout from before"
+                "several panes exited at once; preserved the layout from before. List and restore it with `herdr session recover`"
             ),
             Err(err) => tracing::warn!(
                 event = "persist.exit_burst", subsystem = "persist", outcome = "error",

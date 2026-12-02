@@ -4,6 +4,7 @@ mod agent_wait;
 mod agents;
 mod contracts;
 mod fork_call_home;
+mod fork_session_recover;
 mod harness;
 mod hooks;
 mod panes;

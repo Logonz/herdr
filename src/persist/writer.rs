@@ -133,20 +133,7 @@ pub(crate) fn preserve_exit_burst(snapshot: &SessionSnapshot) -> io::Result<Path
 }
 
 fn preserve_exit_burst_in(directory: &Path, snapshot: &SessionSnapshot) -> io::Result<PathBuf> {
-    std::fs::create_dir_all(directory)?;
-    let older = recovery_files(directory)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    // Same naming as the other recovery copies, so `recovery_files` orders and prunes these too.
-    let timestamp = older
-        .last()
-        .map_or(now, |(previous, _)| now.max(previous.saturating_add(1)));
-    let path = directory.join(format!(
-        "session-{timestamp:039}-{}-0.json",
-        std::process::id()
-    ));
+    let (path, older) = next_recovery_path(directory)?;
     super::io::save_to_path(&path, snapshot)?;
     if let Err(err) = prune_backups(&older, EXIT_BURST_LIMIT) {
         tracing::warn!(
@@ -155,6 +142,49 @@ fn preserve_exit_burst_in(directory: &Path, snapshot: &SessionSnapshot) -> io::R
         );
     }
     Ok(path)
+}
+
+/// A new file name in `directory` that `recovery_files` orders after every existing copy, plus
+/// those existing copies, oldest first.
+fn next_recovery_path(directory: &Path) -> io::Result<(PathBuf, Vec<(u128, PathBuf)>)> {
+    std::fs::create_dir_all(directory)?;
+    let older = recovery_files(directory)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let timestamp = older
+        .last()
+        .map_or(now, |(previous, _)| now.max(previous.saturating_add(1)));
+    let path = directory.join(format!(
+        "session-{timestamp:039}-{}-0.json",
+        std::process::id()
+    ));
+    Ok((path, older))
+}
+
+/// Puts `content` in place as `session_file`, byte for byte, for `herdr session recover`. The
+/// file it replaces is copied to `session-recovery/` first, where the recover command lists it,
+/// so the swap can be undone. This does not prune, so trying several layouts cannot push out the
+/// burst copy being looked for; the next burst prunes the directory back to `EXIT_BURST_LIMIT`.
+/// Returns the copy's path, or `None` if there was no file.
+/// The session's server must be stopped, or its shutdown save overwrites this. Fork addition,
+/// see FORK_LOG.md.
+pub(crate) fn replace_session_for_recover(
+    session_file: &Path,
+    content: &[u8],
+) -> io::Result<Option<PathBuf>> {
+    let kept = match File::open(session_file) {
+        Ok(mut current) => {
+            let (copy, _) = next_recovery_path(&session_file.with_file_name("session-recovery"))?;
+            copy_recovery(&mut current, &copy)?;
+            Some(copy)
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    super::io::save_bytes_to_path(session_file, content)?;
+    Ok(kept)
 }
 
 fn preserve_existing(path: &Path) -> io::Result<bool> {

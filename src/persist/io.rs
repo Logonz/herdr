@@ -47,16 +47,22 @@ pub(super) fn save_to_path(path: &Path, snapshot: &SessionSnapshot) -> std::io::
 }
 
 fn save_json_to_path<T: serde::Serialize>(path: &Path, snapshot: &T) -> std::io::Result<()> {
+    let json = serde_json::to_string_pretty(snapshot)?;
+    save_bytes_to_path(path, json.as_bytes())
+}
+
+/// Replaces `path` with `content` atomically. Split out of `save_json_to_path` so the fork's
+/// `herdr session recover` can restore a file byte for byte.
+pub(super) fn save_bytes_to_path(path: &Path, content: &[u8]) -> std::io::Result<()> {
     let target = resolve_write_target(path)?;
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let json = serde_json::to_string_pretty(snapshot)?;
     let tmp_path = target.with_extension("json.tmp");
     let mut temporary = std::fs::File::create(&tmp_path)?;
     // A rename can survive a hard crash before unflushed file contents reach disk.
     let result = temporary
-        .write_all(json.as_bytes())
+        .write_all(content)
         .and_then(|()| temporary.sync_all());
     drop(temporary);
     if let Err(err) = result.and_then(|()| crate::platform::replace_file(&tmp_path, &target)) {

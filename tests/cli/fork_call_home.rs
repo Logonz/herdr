@@ -3,7 +3,8 @@ use std::process::{Command, Output};
 
 use super::harness::{app_dir_name, unique_test_dir};
 
-fn run_isolated(base: &Path, args: &[&str]) -> Output {
+/// Runs the herdr binary with config, state, and runtime dirs under `base`, outside any herdr.
+pub(super) fn run_isolated(base: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_herdr"))
         .args(args)
         .env("XDG_CONFIG_HOME", base.join("config"))
